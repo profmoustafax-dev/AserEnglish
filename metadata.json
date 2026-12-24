@@ -1,0 +1,6 @@
+{
+  "name": "Project Aser: Prep 3 English",
+  "description": "Exam-first, backward-chained Prep 3 Certificate English mastery cockpit for Egypt Grade 9 (30 Certificate Marks · 120 Minutes).",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
