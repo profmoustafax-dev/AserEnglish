@@ -16,6 +16,7 @@ import {
 } from '../engine/adaptive';
 import { getDaysUntilExam } from '../lib/apiConfig';
 import { useScreenContext } from '../context/ScreenContext';
+import { OfflineAudioCard } from '../components/OfflineAudioCard';
 
 const IF_THEN_CUES = [
   'After Maghrib — 1 high-ROI mission (20 min)',
@@ -302,6 +303,9 @@ export function CockpitPage() {
           </div>
         </div>
       </section>
+
+      {/* Permanent IndexedDB Offline Audio Download for iPhone / PWA */}
+      <OfflineAudioCard />
     </div>
   );
 }

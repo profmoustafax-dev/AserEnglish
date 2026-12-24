@@ -1,4 +1,5 @@
 import { apiUrl, assetUrl } from './apiConfig';
+import { getOfflineClip, putOfflineClip } from './offlineAudioDb';
 
 export type AudioPlayState = 'idle' | 'loading' | 'playing' | 'paused' | 'tap_to_play' | 'transcript_only';
 
@@ -169,6 +170,19 @@ class SingleAudioEngine {
 
     this.setState({ activeId: params.id, status: 'loading', errorNote: null });
 
+    const storageKey = params.staticRelPath || params.id;
+    const cacheKey = `${params.mode || 'ar-EG-male'}:${params.id}:${params.text.slice(0, 80)}`;
+
+    // 0. Check in-memory cache then permanent IndexedDB offline store FIRST (0ms, iOS Safari Airplane-Mode safe!)
+    const memBlob = this.clipCache.get(cacheKey) || (await getOfflineClip(storageKey));
+    if (memBlob && memBlob.size >= 512 && token === this.activeRequestToken) {
+      this.clipCache.set(cacheKey, memBlob);
+      this.revokeBlob();
+      this.currentBlobUrl = URL.createObjectURL(memBlob);
+      await this.playSourceUrl(params.id, this.currentBlobUrl, rate);
+      return;
+    }
+
     // 1. Try pre-generated static .m4a file first (zero latency, offline-safe)
     if (params.staticRelPath) {
       try {
@@ -179,6 +193,8 @@ class SingleAudioEngine {
         if (head.ok && (ct.startsWith('audio/') || ct.includes('mp4') || ct.includes('mpeg'))) {
           const blob = await head.blob();
           if (blob.size > 1000 && token === this.activeRequestToken) {
+            this.clipCache.set(cacheKey, blob);
+            void putOfflineClip(storageKey, blob);
             this.revokeBlob();
             this.currentBlobUrl = URL.createObjectURL(blob);
             await this.playSourceUrl(params.id, this.currentBlobUrl, rate);
@@ -188,16 +204,6 @@ class SingleAudioEngine {
       } catch {
         // Fall through cleanly to live TTS endpoint
       }
-    }
-
-    // 1.5 Check in-memory session cache for instant 0ms replay
-    const cacheKey = `${params.mode || 'ar-EG-male'}:${params.id}:${params.text.slice(0, 80)}`;
-    const cachedBlob = this.clipCache.get(cacheKey);
-    if (cachedBlob && cachedBlob.size >= 512) {
-      this.revokeBlob();
-      this.currentBlobUrl = URL.createObjectURL(cachedBlob);
-      await this.playSourceUrl(params.id, this.currentBlobUrl, rate);
-      return;
     }
 
     // 2. Fallback to live server /api/tts with 90s timeout (multi-chunk uncapped walkthroughs) and strict audio/* check
@@ -230,6 +236,7 @@ class SingleAudioEngine {
       }
 
       this.clipCache.set(cacheKey, blob);
+      void putOfflineClip(storageKey, blob);
       this.revokeBlob();
       this.currentBlobUrl = URL.createObjectURL(blob);
       await this.playSourceUrl(params.id, this.currentBlobUrl, rate);
