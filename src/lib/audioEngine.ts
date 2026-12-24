@@ -22,6 +22,7 @@ class SingleAudioEngine {
   private unlocked = false;
   private playbackRate = 1.15;
   private activeRequestToken = 0;
+  private clipCache = new Map<string, Blob>();
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -189,9 +190,19 @@ class SingleAudioEngine {
       }
     }
 
-    // 2. Fallback to live server /api/tts with 24s timeout and strict audio/* header check
+    // 1.5 Check in-memory session cache for instant 0ms replay
+    const cacheKey = `${params.mode || 'ar-EG-male'}:${params.id}:${params.text.slice(0, 80)}`;
+    const cachedBlob = this.clipCache.get(cacheKey);
+    if (cachedBlob && cachedBlob.size >= 512) {
+      this.revokeBlob();
+      this.currentBlobUrl = URL.createObjectURL(cachedBlob);
+      await this.playSourceUrl(params.id, this.currentBlobUrl, rate);
+      return;
+    }
+
+    // 2. Fallback to live server /api/tts with 90s timeout (multi-chunk uncapped walkthroughs) and strict audio/* check
     const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 24000);
+    const timeoutId = window.setTimeout(() => controller.abort(), 90000);
 
     try {
       const res = await fetch(apiUrl('/api/tts'), {
@@ -218,6 +229,7 @@ class SingleAudioEngine {
         throw new Error('Empty audio stream');
       }
 
+      this.clipCache.set(cacheKey, blob);
       this.revokeBlob();
       this.currentBlobUrl = URL.createObjectURL(blob);
       await this.playSourceUrl(params.id, this.currentBlobUrl, rate);
