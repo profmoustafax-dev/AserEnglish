@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { parseDrop } from './aser/contract';
+import { GuidedMissionHost } from './aser/GuidedMissionHost';
 import { ScreenContextProvider } from './context/ScreenContext';
 import { TopBar } from './components/TopBar';
 import { BottomNav } from './components/BottomNav';
@@ -52,6 +54,9 @@ function AppShell() {
 }
 
 export default function App() {
+  if (parseDrop(window.location.search)) {
+    return <GuidedMissionHost />;
+  }
   return (
     <HashRouter>
       <ScreenContextProvider>
