@@ -48,9 +48,11 @@ export interface WhiteboardDiagramSpec {
 export interface DialogueTurn {
   speaker: string;
   text?: string;
+  prefix?: string;
   blankId?: string;
   isQuestion?: boolean;
   punctuation?: '?' | '.';
+  openTemplate?: 'past_time' | 'price';
   acceptedAnswers?: string[];
   modelAnswer?: string;
   scaffoldChips?: string[];
@@ -122,6 +124,8 @@ export interface ComprehensionItem {
   title: string;
   paragraphs: string[];
   highlightedWord?: string;
+  highlightedParagraphIndex?: number;
+  highlightedOccurrence?: number;
   mcqQuestions: ComprehensionMcqQ[];
   openQuestions: ComprehensionOpenQ[];
   maxMarks: number;
@@ -293,6 +297,18 @@ export interface RescueCheckpoint {
   savedAt: string;
 }
 
+export interface MirrorQuestionReviewItem {
+  section: ExamSectionId;
+  id: string;
+  prompt: string;
+  userAnswer: string;
+  modelAnswer: string;
+  earned: number;
+  max: number;
+  isCorrect: boolean;
+  feedbackAr?: string;
+}
+
 export interface MirrorExamResult {
   examId: string;
   modelNumber: number;
@@ -314,4 +330,5 @@ export interface MirrorExamResult {
     roiScore: number;
     reason: string;
   }>;
+  questionReview?: MirrorQuestionReviewItem[];
 }

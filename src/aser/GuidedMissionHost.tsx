@@ -6,6 +6,7 @@ import {
   gradeCorrectFormItem,
   gradeDialogueBlank,
   gradeOpenQuestion,
+  gradeParagraphItem,
   gradeRewriteItem,
   normalizeEnglish,
 } from '../engine/graders';
@@ -31,18 +32,16 @@ function extractFromPracticeItem(
     const d = item.data;
     d.turns.forEach((turn, idx) => {
       if (!turn.blankId) return;
-      const before = d.turns[idx - 1];
-      const after = d.turns[idx + 1];
       const snippetLines: string[] = [`Situation: ${d.context}`];
-      if (before) {
-        snippetLines.push(`${before.speaker}: ${before.text ?? before.modelAnswer ?? '____'}`);
-      }
-      snippetLines.push(
-        `${turn.speaker}: [ ________ ]${turn.punctuation ?? (turn.isQuestion ? '?' : '.')}`,
-      );
-      if (after) {
-        snippetLines.push(`${after.speaker}: ${after.text ?? after.modelAnswer ?? '____'}`);
-      }
+      d.turns.forEach((t, tIdx) => {
+        if (tIdx === idx) {
+          snippetLines.push(
+            `${t.speaker}: [ ________ ]${t.punctuation ?? (t.isQuestion ? '?' : '.')}`,
+          );
+        } else if (tIdx <= idx + 1) {
+          snippetLines.push(`${t.speaker}: ${t.text ?? t.modelAnswer ?? '____'}`);
+        }
+      });
       const baseId = `${d.id}-${turn.blankId}`;
       out.push({
         id: `${baseId}-${tag}`,
@@ -348,7 +347,36 @@ function extractFromPracticeItem(
     return out;
   }
 
-  // Paragraph: also provide transfer check MCQ from the archetype
+  if (item.kind === 'paragraph') {
+    const pg = item.data;
+    const baseId = pg.id;
+    out.push({
+      id: `${baseId}-${tag}`,
+      baseId,
+      formatBadge: pg.format === 'Blog Post' ? 'Blog Post Writing' : 'Paragraph Writing',
+      kind: 'textarea',
+      dir: 'ltr',
+      inputDir: 'ltr',
+      context: `Format: ${pg.format} · Target: ~${pg.targetWords} words · Linking words: ${pg.linkingWords.slice(0, 5).join(', ')}`,
+      prompt: `Write a ${pg.format.toLowerCase()} of about ${pg.targetWords} words on: "${pg.topic}"`,
+      placeholder: `Write your ${pg.format.toLowerCase()} (${pg.targetWords} words)...`,
+      hint: arch.fadedWorkedExample.takeawayAr,
+      grade: (ans: WizardAnswer) => {
+        const raw = (ans.text ?? '').trim();
+        const fb = gradeParagraphItem(pg, raw);
+        return {
+          isCorrect: fb.isCorrect,
+          userAnswerDisplay: raw || '—',
+          modelAnswerDisplay: pg.modelParagraph,
+          whyRight: fb.feedbackAr,
+          whyWrong: fb.feedbackAr,
+          explanation: fb.feedbackAr,
+        };
+      },
+    });
+    return out;
+  }
+
   return out;
 }
 
@@ -410,10 +438,12 @@ export const GuidedMissionHost: React.FC = () => {
     const pRest = pickDiverseQuestions(peerP, 'english', 5 - pAnchor.length, pExclude, pFormats);
     const practice5 = [...pAnchor, ...pRest].slice(0, 5);
 
-    // Exam (5): Strictly non-overlapping MOE-format exam mix
+    // Exam (5): Strictly non-overlapping MOE-format exam mix (exclude non-MOE Cloze from official exam!)
     const examExclude = new Set(practice5.map((q) => q.baseId ?? q.id));
-    const ownE = extractAllFromArchetype(arch, 'e');
-    const peerE = peers.flatMap((p) => extractAllFromArchetype(p, 'e'));
+    const ownE = extractAllFromArchetype(arch, 'e').filter((q) => q.formatBadge !== 'Cloze Word Box');
+    const peerE = peers
+      .flatMap((p) => extractAllFromArchetype(p, 'e'))
+      .filter((q) => q.formatBadge !== 'Cloze Word Box');
     const eAnchor = pickDiverseQuestions(ownE, 'english', 2, examExclude);
     const eExclude2 = new Set([...examExclude, ...eAnchor.map((q) => q.baseId ?? q.id)]);
     const eFormats = new Set(eAnchor.map((q) => q.formatBadge));

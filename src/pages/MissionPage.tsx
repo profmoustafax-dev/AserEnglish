@@ -13,6 +13,7 @@ import { useScreenContext } from '../context/ScreenContext';
 import { WhiteboardCard } from '../components/WhiteboardCard';
 import { AudioTutorBar } from '../components/AudioTutorBar';
 import { PracticeItemRenderer } from '../components/widgets/PracticeItemRenderer';
+import { normalizeEnglish } from '../engine/graders';
 import type { CircuitBreakerAction } from '../engine/adaptive';
 
 type MissionTab = 'brief' | 'guiding' | 'clone' | 'transfer';
@@ -92,7 +93,7 @@ export function MissionPage() {
   const blankStep = archetype.fadedWorkedExample.steps.find((s) => s.isBlank);
   const fadedCorrect =
     blankStep?.answer &&
-    fadedAnswer.trim().toLowerCase() === blankStep.answer.trim().toLowerCase();
+    normalizeEnglish(fadedAnswer) === normalizeEnglish(blankStep.answer);
 
   return (
     <div className="space-y-5">
