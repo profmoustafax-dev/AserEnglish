@@ -1,4 +1,5 @@
 import { apiUrl, assetUrl } from './apiConfig';
+import { iosAudioPlayer, unlockIosAudioSync } from './iosAudioPlayback';
 import { getOfflineClip, putOfflineClip } from './offlineAudioDb';
 
 export type AudioPlayState = 'idle' | 'loading' | 'playing' | 'paused' | 'tap_to_play' | 'transcript_only';
@@ -28,7 +29,7 @@ class SingleAudioEngine {
   constructor() {
     if (typeof window !== 'undefined') {
       const unlockOnce = () => {
-        this.ensureAudio();
+        unlockIosAudioSync();
         this.unlocked = true;
         window.removeEventListener('pointerdown', unlockOnce);
       };
@@ -85,63 +86,59 @@ class SingleAudioEngine {
 
   public setPlaybackRate(rate: number): void {
     this.playbackRate = rate;
-    if (this.audio) {
-      this.audio.playbackRate = rate;
-      (this.audio as HTMLAudioElement & { preservesPitch?: boolean }).preservesPitch = true;
-    }
+    iosAudioPlayer.setPlaybackRate(rate);
   }
 
   public stop(): void {
     this.activeRequestToken += 1;
-    if (this.audio) {
-      this.audio.pause();
-      this.audio.currentTime = 0;
-    }
+    iosAudioPlayer.stop(true);
     this.setState({ activeId: null, status: 'idle', errorNote: null });
   }
 
   public togglePause(): void {
-    if (!this.audio) return;
-    if (this.audio.paused) {
-      this.audio.playbackRate = this.playbackRate;
-      this.audio.play().catch((err: unknown) => {
-        const isAutoplayBlocked =
-          err instanceof DOMException && err.name === 'NotAllowedError';
-        this.setState({
-          ...this.state,
-          status: isAutoplayBlocked ? 'tap_to_play' : 'transcript_only',
-        });
+    unlockIosAudioSync();
+    if (iosAudioPlayer.isPlaying()) {
+      iosAudioPlayer.pause();
+      this.setState({ ...this.state, status: 'paused' });
+    } else if (iosAudioPlayer.isPaused()) {
+      void iosAudioPlayer.resume().then((ok) => {
+        if (ok) {
+          this.setState({ ...this.state, status: 'playing', errorNote: null });
+        } else {
+          this.setState({ ...this.state, status: 'tap_to_play' });
+        }
       });
-    } else {
-      this.audio.pause();
     }
   }
 
-  private revokeBlob(): void {
-    if (this.currentBlobUrl) {
-      URL.revokeObjectURL(this.currentBlobUrl);
-      this.currentBlobUrl = null;
-    }
-  }
-
-  private async playSourceUrl(id: string, src: string, rate: number): Promise<void> {
-    const audio = this.ensureAudio();
-    audio.pause();
-    audio.src = src;
-    audio.playbackRate = rate;
-    (audio as HTMLAudioElement & { preservesPitch?: boolean }).preservesPitch = true;
-
-    try {
-      await audio.play();
-      audio.playbackRate = rate;
-      this.setState({ activeId: id, status: 'playing', errorNote: null });
-    } catch (err) {
-      const isNotAllowed = err instanceof DOMException && err.name === 'NotAllowedError';
-      if (isNotAllowed) {
-        this.setState({ activeId: id, status: 'tap_to_play', errorNote: null });
-      } else {
-        throw err;
-      }
+  private async playBlobOrUrl(id: string, blob: Blob | null, staticUrl: string | null, rate: number): Promise<void> {
+    const ok = await iosAudioPlayer.play({
+      blob,
+      staticUrl,
+      playbackRate: rate,
+      onPlay: () => {
+        this.setState({ activeId: id, status: 'playing', errorNote: null });
+      },
+      onPause: () => {
+        if (this.state.activeId === id && this.state.status === 'playing') {
+          this.setState({ ...this.state, status: 'paused' });
+        }
+      },
+      onEnded: () => {
+        if (this.state.activeId === id) {
+          this.setState({ activeId: id, status: 'idle', errorNote: null });
+        }
+      },
+      onError: () => {
+        this.setState({
+          activeId: id,
+          status: 'transcript_only',
+          errorNote: 'Voice stream paused — full Cairo walkthrough transcript is open below.',
+        });
+      },
+    });
+    if (!ok) {
+      throw new Error('Playback failed');
     }
   }
 
@@ -152,14 +149,16 @@ class SingleAudioEngine {
     mode?: 'ar-EG-male' | 'ar-EG-rescue' | 'en-US-male';
     rate?: number;
   }): Promise<void> {
+    // MUST unlock Web Audio synchronously inside user tap BEFORE any await!
+    unlockIosAudioSync();
     const token = ++this.activeRequestToken;
     const rate = params.rate ?? this.playbackRate;
     this.playbackRate = rate;
 
     // Toggle pause/resume if clicking the exact active playing track
-    if (this.state.activeId === params.id && this.audio && this.audio.src) {
+    if (this.state.activeId === params.id) {
       if (this.state.status === 'playing') {
-        this.audio.pause();
+        this.togglePause();
         return;
       }
       if (this.state.status === 'paused' || this.state.status === 'tap_to_play') {
@@ -171,33 +170,29 @@ class SingleAudioEngine {
     this.setState({ activeId: params.id, status: 'loading', errorNote: null });
 
     const storageKey = params.staticRelPath || params.id;
+    const staticUrl = params.staticRelPath ? assetUrl(params.staticRelPath) : null;
     const cacheKey = `${params.mode || 'ar-EG-male'}:${params.id}:${params.text.slice(0, 80)}`;
 
     // 0. Check in-memory cache then permanent IndexedDB offline store FIRST (0ms, iOS Safari Airplane-Mode safe!)
     const memBlob = this.clipCache.get(cacheKey) || (await getOfflineClip(storageKey));
     if (memBlob && memBlob.size >= 512 && token === this.activeRequestToken) {
       this.clipCache.set(cacheKey, memBlob);
-      this.revokeBlob();
-      this.currentBlobUrl = URL.createObjectURL(memBlob);
-      await this.playSourceUrl(params.id, this.currentBlobUrl, rate);
+      await this.playBlobOrUrl(params.id, memBlob, staticUrl, rate);
       return;
     }
 
     // 1. Try pre-generated static .m4a file first (zero latency, offline-safe)
-    if (params.staticRelPath) {
+    if (staticUrl) {
       try {
-        const staticUrl = assetUrl(params.staticRelPath);
         const head = await fetch(staticUrl, { method: 'GET' });
         const ct = head.headers.get('content-type') || '';
         if (token !== this.activeRequestToken) return;
-        if (head.ok && (ct.startsWith('audio/') || ct.includes('mp4') || ct.includes('mpeg'))) {
+        if (head.ok && (ct.startsWith('audio/') || ct.includes('mp4') || ct.includes('mpeg') || ct.includes('octet-stream'))) {
           const blob = await head.blob();
           if (blob.size > 1000 && token === this.activeRequestToken) {
             this.clipCache.set(cacheKey, blob);
             void putOfflineClip(storageKey, blob);
-            this.revokeBlob();
-            this.currentBlobUrl = URL.createObjectURL(blob);
-            await this.playSourceUrl(params.id, this.currentBlobUrl, rate);
+            await this.playBlobOrUrl(params.id, blob, staticUrl, rate);
             return;
           }
         }
@@ -237,9 +232,7 @@ class SingleAudioEngine {
 
       this.clipCache.set(cacheKey, blob);
       void putOfflineClip(storageKey, blob);
-      this.revokeBlob();
-      this.currentBlobUrl = URL.createObjectURL(blob);
-      await this.playSourceUrl(params.id, this.currentBlobUrl, rate);
+      await this.playBlobOrUrl(params.id, blob, staticUrl, rate);
     } catch {
       window.clearTimeout(timeoutId);
       if (token !== this.activeRequestToken) return;
