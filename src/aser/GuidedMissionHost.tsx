@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { ARCHETYPES, getArchetypeById } from '../data/index';
+import { WAVE2_BLOG_POST, WAVE2_REWRITES } from '../data/wave2English';
 import { WhiteboardCard } from '../components/WhiteboardCard';
 import { AudioTutorBar } from '../components/AudioTutorBar';
 import {
@@ -385,6 +386,15 @@ function extractAllFromArchetype(arch: Archetype, tag: string): WizardQuestion[]
     ...extractFromPracticeItem(arch.guidingModelPractice, arch, `${tag}-gm`),
     ...extractFromPracticeItem(arch.unseenClonePractice, arch, `${tag}-cl`),
   ];
+
+  // Append Wave 2 MOE official Rewrites & Model 3 Q7 Blog Post for matching archetypes
+  const extraRewrites = WAVE2_REWRITES.filter((r) => r.archetypeId === arch.id).map((r) => r.item);
+  if (extraRewrites.length > 0) {
+    out.push(...extractFromPracticeItem({ kind: 'rewrite', data: extraRewrites }, arch, `${tag}-w2`));
+  }
+  if (arch.id === 'E17') {
+    out.push(...extractFromPracticeItem({ kind: 'paragraph', data: WAVE2_BLOG_POST }, arch, `${tag}-w2`));
+  }
 
   // Transfer check MCQ
   const { options, correctIndex } = shuffleMcqOptions(
